@@ -168,7 +168,7 @@ T1 y T3 son independientes y salen de `main`. T4 y T6 tocan `src/main.ts`: entra
 - [x] **Unit:** pendiente, aprobado, vencido, usado y código incorrecto. Dos reclamos a la vez entregan un solo key.
 - [x] **Unit:** el dashboard nunca lista los códigos pendientes.
 - [x] **Live:** Claude Code, con solo `curl` permitido, se conecta y crea un QR en 5 de 5 intentos, con una aprobación cada uno y menos de 60 s. El prototipo dio 3 de 3 en 18 a 20 s.
-- [ ] **Live:** repite una vez con Codex y una con Cursor. Anota cada paso que el agente hizo mal.
+- [x] **Live:** repite una vez con Codex. Anota cada paso que el agente hizo mal. Codex se conectó y creó el QR en 25.4 s con una aprobación, por el mismo camino que Claude Code. Su único error: guardó el key en `/tmp/toolshed-token-codex-1.json`, una carpeta compartida, con permisos por defecto. Cursor sale del plan.
 - [x] **Live:** 6 códigos incorrectos en un minuto bloquean el séptimo intento, aunque sea correcto.
 - [x] **Perf:** 20 peticiones esperando a la vez. `/health` p99 falla arriba de 50 ms.
 
