@@ -12,6 +12,8 @@ The conventions are in `README.md` and the phases are in `PLAN.md`.
 
 ## Pull requests
 
+Every change goes to `main` through a pull request. After a change, commit it on a branch, push it and open the pull request without asking the owner first.
+
 After each push, wait until every check of the pull request finishes. If one fails, fix it and push again.
 
 Tell the owner in the chat "PR #<number> is ready to merge", with its link and commit, only when all of this is true for the latest commit:
