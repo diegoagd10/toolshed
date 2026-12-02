@@ -21,11 +21,11 @@ Two paths: **deploy** runs every step; **build only** stops after step 3 and res
 
 ```sh
 git fetch origin && T=$(git rev-parse origin/main)
-gh run list --repo diegoagd10/toolshed --workflow ci.yml --commit "$T" --json conclusion -q '.[0].conclusion'
+gh api "repos/diegoagd10/toolshed/commits/$T/check-runs" -q '.check_runs[] | "\(.name) \(.status) \(.conclusion)"'
 ssh svc-master "cat $S/REVISION 2>/dev/null; cd $S && docker compose ps"
 ```
 
-Done when CI on `$T` is `success`. Anything else ends the deploy: report the CI state. If `REVISION` already equals `$T` and the containers are healthy, report "already running" and stop.
+Done when CI on `$T` lists `check` and `docker`, each `completed success`. Anything else ends the deploy, an empty list included: report the CI state. (Not `gh run list --commit`: it returns nothing even for commits whose CI passed.) If `REVISION` already equals `$T` and the containers are healthy, report "already running" and stop.
 
 ## 2. Ship
 
