@@ -5,3 +5,5 @@ data
 .private
 coverage
 verify-evidence
+deploy-evidence
+migration-evidence
