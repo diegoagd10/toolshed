@@ -1,18 +1,26 @@
 # svc-master only. Installed as /volume1/docker/toolshed/compose.override.yml by the deploy-toolshed skill.
-# State on /volume1, and the proxy network so the NAS's Traefik reaches the dashboard at toolshed-admin:4401.
-# Port 4400 stays inside the stack: only the ts container reaches it.
+# State on /volume1, and a second tailnet node, toolshed-admin, that serves the dashboard (port 4401),
+# like the NAS's traefik and ugos nodes. Each node knows one port: ts only 4400, ts-admin only 4401.
 name: toolshed
 services:
   toolshed:
     volumes:
       - /volume1/docker/toolshed/data:/data
-    networks:
-      default: {}
-      proxy:
-        aliases: [toolshed-admin]
   ts:
     volumes:
       - /volume1/docker/toolshed/ts-state:/var/lib/tailscale
-networks:
-  proxy:
-    external: true
+  ts-admin:
+    image: tailscale/tailscale:v1.104.7
+    restart: unless-stopped
+    environment:
+      TS_HOSTNAME: toolshed-admin
+      TS_AUTHKEY: ${TS_ADMIN_AUTHKEY:?set TS_ADMIN_AUTHKEY in .env}
+      TS_EXTRA_ARGS: --advertise-tags=tag:toolshed-admin
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SERVE_CONFIG: /config/serve.json
+      TS_USERSPACE: "true"
+    volumes:
+      - /volume1/docker/toolshed/ts-admin-state:/var/lib/tailscale
+      - ./deploy/svc-master/tailscale-admin:/config:ro
+    depends_on:
+      - toolshed

@@ -49,10 +49,10 @@ ssh svc-master "docker image inspect toolshed -f '{{.Created}}'"
 ## 4. State
 
 ```sh
-ssh svc-master "cd $S && test -s data/toolshed.db && test \"\$(stat -c %a data)\" = 700 && docker run --rm --entrypoint test -v $S/ts-state:/s:ro \$(docker compose config --images | grep tailscale/) -s /s/tailscaled.state && echo state-ok"
+ssh svc-master "cd $S && test -s data/toolshed.db && test \"\$(stat -c %a data)\" = 700 && echo db-ok; for n in ts-state ts-admin-state; do docker run --rm --entrypoint test -v $S/\$n:/s:ro \$(docker compose config --images | grep tailscale/ | sort -u) -s /s/tailscaled.state && echo \$n-ok; done"
 ```
 
-Done when it prints `state-ok`. Otherwise stop: without the database toolshed starts empty, and without the node state `ts` joins the tailnet as a new node instead of `toolshed`. A server set up with a new auth key has no state yet; for its first start, skip only the node-state test.
+Done when it prints `db-ok`, `ts-state-ok` and `ts-admin-state-ok`. Otherwise stop: without the database toolshed starts empty, and without a node's state its container joins the tailnet as a new node instead of `toolshed` or `toolshed-admin`. A node set up with a new auth key has no state yet; for its first start, skip only that node's test.
 
 ## 5. Back up
 
@@ -75,14 +75,13 @@ Done when it exits 0, which means both healthchecks passed. Any failure here or 
 ```sh
 PUB=$(ssh svc-master "grep ^PUBLIC_URL= $S/.env | cut -d= -f2-")
 ADM=$(ssh svc-master "grep ^ADMIN_URL= $S/.env | cut -d= -f2-")
-LAN=$(ssh -G svc-master | awk '$1 == "hostname" {print $2}')
 curl -s -o /dev/null -w '%{http_code}\n' "$PUB/health"
 curl -s -o /dev/null -w '%{http_code}\n' -X POST "$PUB/mcp"
-curl -s -o /dev/null -w '%{http_code}\n' --resolve "${ADM#https://}:443:$LAN" "$ADM/login"
-ssh svc-master "cd $S && docker compose exec ts tailscale serve status; ss -tln | grep -c ':4400 '"
+curl -s -o /dev/null -w '%{http_code}\n' "$ADM/login"
+ssh svc-master "cd $S && docker compose exec ts tailscale serve status; docker compose exec ts-admin tailscale serve status; ss -tln | grep -c ':4400 '"
 ```
 
-Done when the three codes are `200`, `401` and `200`, Serve says `(tailnet only)`, and the count is `0`. The dashboard code comes through the NAS's Traefik; a `404` there means its route is missing (setup step 4 in `docs/deployment.md`). Then record the revision:
+Done when the three codes are `200`, `401` and `200`, both Serve outputs say `(tailnet only)` and proxy to `toolshed:4400` and `toolshed:4401` respectively, and the count is `0`. Then record the revision:
 
 ```sh
 ssh svc-master "echo $T > $S/REVISION"
