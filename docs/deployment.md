@@ -8,18 +8,17 @@ This page has two tutorials (setting up a server once, and deploying a new versi
 
 ```text
 agents (Claude Code, Codex, Grok Bot, Hermes)
-  └─ https://toolshed.<TAILNET>.ts.net        tailnet only
+  └─ https://toolshed.<TAILNET>.ts.net         tailnet only
        └─ ts container (Tailscale Serve, node "toolshed", tag:toolshed)
-            └─ toolshed:4400                   agent port, on the stack's own network
+            └─ toolshed:4400                    agent port
 
-you, on the LAN or on Tailscale
-  └─ https://toolshed.local.dagdappshub.com
-       └─ Cloudflare DNS: toolshed.local → the NAS's LAN address (DNS only)
-            └─ the NAS's Traefik (shared by every NAS app)
-                 └─ toolshed-admin:4401        admin port, on the "proxy" network
+you, from any device on the tailnet
+  └─ https://toolshed-admin.<TAILNET>.ts.net   tailnet only
+       └─ ts-admin container (Tailscale Serve, node "toolshed-admin", tag:toolshed-admin)
+            └─ toolshed:4401                    admin port
 ```
 
-Port 4400 is reached only through Tailscale Serve. Never give it a Traefik route or a tunnel: anyone who reaches it directly chooses the address the rate limits see. Traefik and cloudflared share the `proxy` network with toolshed, so this rests on their configuration.
+Each node serves one port, the same way the NAS serves the Traefik and UGOS dashboards (`traefik.<TAILNET>.ts.net`, `ugos.<TAILNET>.ts.net`). No Traefik route and no DNS record point at toolshed. Port 4400 is reached only through the `toolshed` node: anyone who reaches it directly chooses the address the rate limits see, so never give it a route or a tunnel.
 
 ## Tutorial: set up toolshed on svc-master
 
@@ -44,13 +43,13 @@ ssh svc-master 'mkdir -p /volume1/docker/toolshed/data /volume1/docker/toolshed/
 ssh svc-master 'cat > /volume1/docker/toolshed/.env && chmod 600 /volume1/docker/toolshed/.env' < .env
 ```
 
-When the app moves from another server, copy that server's `.env` instead, so the password and the URLs stay the same.
+When the app moves from another server, copy that server's `.env` instead, so the password and `PUBLIC_URL` stay the same. `ADMIN_URL` becomes `https://toolshed-admin.<TAILNET>.ts.net` in step 4.
 
 **Check:** `ssh svc-master 'stat -c "%a %n" /volume1/docker/toolshed /volume1/docker/toolshed/data /volume1/docker/toolshed/.env'` prints `700`, `700` and `600`.
 
-### 3. Give the Tailscale node its state
+### 3. Give the agent node its state
 
-The `ts` container is the node `toolshed`, and `ts-state/` is its identity: its name, address, certificate and `tag:toolshed`. Exactly one copy may run.
+The `ts` container is the node `toolshed`, and `ts-state/` is its identity: its name, address, certificate and `tag:toolshed`. Agents know it by that name, so exactly one copy may run.
 
 - **Moving from another server:** stop both services there, then copy its state folder into `ts-state/`. The files belong to root, so a throwaway container of the Tailscale image packs and unpacks them:
 
@@ -64,52 +63,27 @@ The `ts` container is the node `toolshed`, and `ts-state/` is its identity: its 
 
 **Check:** with a moved node, `ssh svc-master 'docker run --rm --entrypoint ls -v /volume1/docker/toolshed/ts-state:/s:ro tailscale/tailscale:v1.104.7 /s'` lists `tailscaled.state`.
 
-### 4. Add the dashboard to the NAS's Traefik
+### 4. Give the dashboard its own node
 
-svc-master already runs one Traefik for every app, in `/volume1/docker/traefik`. toolshed doesn't bring its own. How it is configured:
+The `ts-admin` container, from [`deploy/svc-master/compose.override.yml`](../deploy/svc-master/compose.override.yml), is the node `toolshed-admin`. Its Serve config, [`deploy/svc-master/tailscale-admin/serve.json`](../deploy/svc-master/tailscale-admin/serve.json), sends `https://toolshed-admin.<TAILNET>.ts.net` to port 4401, tailnet only.
 
-- **Routes are files.** Traefik reads only the folder `/volume1/docker/traefik/dynamic` (file provider, no `docker.sock`, no labels), one file per app, such as `jellyfin.yml`. A new file is picked up in 2–3 seconds with no restart; a broken file is logged and the previous config stays active.
-- **One certificate for every app:** the wildcard `*.local.dagdappshub.com`, from Let's Encrypt through Cloudflare's DNS challenge (`certResolver: cloudflare`). Each route asks for it with `tls.domains`.
-- **Apps are reached on the `proxy` network.** toolshed's compose override joins it with the alias `toolshed-admin`.
-- The Traefik stack itself (its compose file and the copies of its routes) is described in Self-Hosting-Management's `nas-setup.md`.
+1. In the Tailscale policy, add `tag:toolshed-admin` to `tagOwners`, next to `tag:toolshed`. If the policy limits who reaches which tag, give it only your own devices: agents need `tag:toolshed` alone.
+2. Make an auth key with the tag `tag:toolshed-admin`, not ephemeral.
+3. Store it and the new `ADMIN_URL`. The key is typed into a hidden prompt on the NAS, so it never shows on screen or reaches the laptop's shell history:
 
-Add toolshed's route, following `jellyfin.yml`:
+   ```sh
+   ssh -t svc-master 'cd /volume1/docker/toolshed && read -rsp "Auth key: " K && echo && sed -i "/^TS_ADMIN_AUTHKEY=/d" .env && printf "TS_ADMIN_AUTHKEY=%s\n" "$K" >> .env && sed -i "s|^ADMIN_URL=.*|ADMIN_URL=https://toolshed-admin.<TAILNET>.ts.net|" .env && chmod 600 .env'
+   ```
 
-```sh
-ssh svc-master 'cat > /volume1/docker/traefik/dynamic/toolshed.yml && chmod 644 /volume1/docker/traefik/dynamic/toolshed.yml' <<'EOF'
-# toolshed dashboard (admin port 4401). "toolshed-admin" = alias on the "proxy" network.
-# Agents reach port 4400 only through Tailscale Serve, so no route points at it.
-http:
-  routers:
-    toolshed:
-      rule: "Host(`toolshed.local.dagdappshub.com`)"
-      entryPoints: [websecure]
-      service: toolshed
-      tls:
-        certResolver: cloudflare
-        domains:
-          - main: "*.local.dagdappshub.com"
-  services:
-    toolshed:
-      loadBalancer:
-        servers:
-          - url: "http://toolshed-admin:4401"
-EOF
-```
+The first start logs in with the key; after that `ts-admin-state/` is the node's identity and the key is ignored.
 
-**Check:** `ssh svc-master 'docker logs traefik --since 2m 2>&1 | grep -i -E "error|toolshed"'` prints nothing. Until toolshed runs, the route answers 502, and nobody reaches it before the DNS record in step 6.
+**Check:** `ssh svc-master 'cd /volume1/docker/toolshed && grep -c ^TS_ADMIN_AUTHKEY= .env && grep ^ADMIN_URL= .env && stat -c %a .env'` prints `1`, the new URL and `600`.
 
 ### 5. Deploy
 
-Type `/deploy-toolshed`. The first start is an ordinary deploy, described in the next tutorial. It skips the backup, since nothing runs yet.
+Type `/deploy-toolshed`. The first start is an ordinary deploy, described in the next tutorial. It skips the backup, since nothing runs yet, and the state test of every node made with a new key.
 
-**Check:** the skill's report ends with every check passing.
-
-### 6. Point the dashboard hostname at the NAS
-
-In Cloudflare, zone `dagdappshub.com`, DNS: add an `A` record `toolshed.local` with the NAS's LAN address, proxy **off** (DNS only), TTL Auto. A specific record wins over the `*.local` wildcard while other apps still live elsewhere. Once every app is on the NAS, the wildcard points at it and this record goes.
-
-**Check:** `getent hosts toolshed.local.dagdappshub.com` prints the NAS's LAN address, and the dashboard opens.
+**Check:** the skill's report ends with every check passing, and the dashboard opens at `ADMIN_URL`.
 
 ## Tutorial: deploy a new version
 
@@ -125,7 +99,7 @@ In Cloudflare, zone `dagdappshub.com`, DNS: add an `A` record `toolshed.local` w
    | State      | `data/toolshed.db` and the node state confirmed in place                               |
    | Back up    | `scripts/backup.sh` into `backups/`                                                    |
    | Restart    | `docker compose up -d --no-build --wait`; both healthchecks pass                       |
-   | Verify     | `/health` 200, `/mcp` without a key 401, dashboard 200, Serve tailnet only, 4400 closed |
+   | Verify     | `/health` 200, `/mcp` without a key 401, dashboard 200, both nodes tailnet only, 4400 closed |
 
 4. Ask one of your agents to run a tool, and tell Claude it worked. Until then the deploy is verified but not finished.
 
@@ -158,18 +132,17 @@ Everything lives in `/volume1/docker/toolshed` (700):
 | `compose.override.yml` | A copy of [`deploy/svc-master/compose.override.yml`](../deploy/svc-master/compose.override.yml)   |
 | `.env` (600)           | Only on the server                                                                                |
 | `data/` (700)          | `toolshed.db` and the stored files, owned by uid 1000 (`node` in the container)                  |
-| `ts-state/`            | The Tailscale node, owned by root                                                                 |
+| `ts-state/`            | The agent node `toolshed`, owned by root                                                          |
+| `ts-admin-state/`      | The dashboard node `toolshed-admin`, owned by root                                                |
 | `backups/` (700)       | The copy taken before each deploy                                                                 |
-
-The route in `/volume1/docker/traefik/dynamic/toolshed.yml` belongs to the Traefik stack, not to this folder. Deploys never touch it.
 
 ### UGOS
 
 - **Every new file on `/volume1` is `rwxrwxrwx`**, whatever the umask, through an ACL. The folder's mode 700 keeps other users out; run `chmod 600 .env` after editing it and `chmod 700 data` after unpacking it. The skill checks both.
 - **No `git`, and `scp` to `/volume1` is refused.** Files go through ssh as a `tar` stream or with `cat >`.
 - **SSH to the NAS's tailnet address is dropped** by a UGOS rule (`UG_SSH_INPUT`) that accepts only private LAN ranges. `ssh svc-master` uses the LAN address; away from home, Tailscale reaches it through the subnet route.
-- **`ts-state/` belongs to root.** Read and write it through a container of the Tailscale image, as in step 3.
+- **`ts-state/` and `ts-admin-state/` belong to root.** Read and write them through a container of the Tailscale image, as in step 3.
 
 ### Move to another server
 
-Follow the setup tutorial on the new server, with step 3's "moving" path: back up and stop the old stack, copy `data/` and `ts-state/`, deploy, then point the DNS record and the Traefik route at the new server. Agents keep their address and keys, because the node doesn't change.
+Follow the setup tutorial on the new server, with step 3's "moving" path: back up and stop the old stack, then copy `data/`, `ts-state/` and `ts-admin-state/` (the same way as `ts-state/`, which makes step 4 unnecessary), and deploy. Agents and you keep the same addresses and keys, because the nodes don't change.
