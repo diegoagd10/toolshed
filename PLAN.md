@@ -204,6 +204,8 @@ T1 y T3 son independientes y salen de `main`. T4 y T6 tocan `src/main.ts`: entra
 
 Desplegado en svc-01: el dashboard en `https://toolshed.local.dagdappshub.com`, por Traefik y la red `traefik-public` en lugar del 4401 publicado en la IP de la LAN.
 
+El 2 de diciembre de 2026 se movió a svc-master. El dashboard es ahora un nodo de Tailscale propio, `toolshed-admin`, y ya no pasa por Traefik. Los deploys se describen en [`docs/deployment.md`](docs/deployment.md).
+
 - [x] **Antes:** RAM, disco y puertos libres en el servidor. Copia de la configuración del proxy antes de editarla.
 - [x] **Unit:** `docker compose config -q` sin variables faltantes. `.env` con permisos 600 y fuera de git.
 - [x] **Live:** `curl` al dashboard da 200 con `ssl_verify=0`. Un `/probe-<hora>` aparece en los logs.
