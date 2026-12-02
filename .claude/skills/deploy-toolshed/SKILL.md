@@ -1,11 +1,12 @@
 ---
 name: deploy-toolshed
-description: Deploy toolshed to production on svc-master - ship main to the NAS, build, restart, verify, roll back on failure. Use when the owner asks to deploy toolshed, or to prepare a deploy (build only, no restart).
+description: Deploy main to production on svc-master. Add "build only" to build without restarting.
+disable-model-invocation: true
 ---
 
 # Deploy toolshed
 
-Production is svc-master. [`deploy/README.md`](../../../deploy/README.md) describes the server, how it is reached and the UGOS gotchas; read it before the first deploy of a session. Every command runs from the repo root on the owner's laptop.
+The owner typed this skill's name, and that is the approval to deploy. [`docs/deployment.md`](../../../docs/deployment.md) describes the server, how it is reached and the UGOS gotchas; read it before the first deploy of a session. Every command runs from the repo root on the owner's laptop.
 
 ```sh
 S=/volume1/docker/toolshed
@@ -17,8 +18,6 @@ Save the output of every step to `$E/<step>.txt`. The owner reads the evidence, 
 Two paths: **deploy** runs every step; **build only** stops after step 3 and restarts nothing.
 
 ## 1. Target
-
-A deploy restarts production. It starts only on the owner's written request that names it ("deploy toolshed"); a bare "yes" is not one.
 
 ```sh
 git fetch origin && T=$(git rev-parse origin/main)
@@ -34,7 +33,6 @@ Done when CI on `$T` is `success`. Anything else ends the deploy: report the CI 
 ssh svc-master "test \"\$(stat -c %a $S)\" = 700 && cd $S && rm -rf src drizzle tailscale scripts deploy"
 git archive "$T" | ssh svc-master "tar -C $S -xf -"
 ssh svc-master "cd $S && cp deploy/svc-master/compose.override.yml compose.override.yml && chmod 600 .env && docker compose config -q"
-ssh svc-master "cmp -s $S/deploy/svc-master/traefik-toolshed.yml /volume1/docker/traefik/dynamic/toolshed.yml || { cp $S/deploy/svc-master/traefik-toolshed.yml /volume1/docker/traefik/dynamic/toolshed.yml && chmod 644 /volume1/docker/traefik/dynamic/toolshed.yml; }"
 ```
 
 The folders are replaced whole, so a file deleted from the repo leaves the server too. Done when `docker compose config -q` exits 0. If the stack folder is not mode 700, stop and tell the owner: every file inside it would be writable by any NAS user.
@@ -54,7 +52,7 @@ ssh svc-master "docker image inspect toolshed -f '{{.Created}}'"
 ssh svc-master "cd $S && test -s data/toolshed.db && test \"\$(stat -c %a data)\" = 700 && docker run --rm --entrypoint test -v $S/ts-state:/s:ro \$(docker compose config --images | grep tailscale/) -s /s/tailscaled.state && echo state-ok"
 ```
 
-Done when it prints `state-ok`. Otherwise stop: without the database toolshed starts empty, and without the node state `ts` joins the tailnet as a new node instead of `toolshed`.
+Done when it prints `state-ok`. Otherwise stop: without the database toolshed starts empty, and without the node state `ts` joins the tailnet as a new node instead of `toolshed`. A server set up with a new auth key has no state yet; for its first start, skip only the node-state test.
 
 ## 5. Back up
 
@@ -62,7 +60,7 @@ Done when it prints `state-ok`. Otherwise stop: without the database toolshed st
 ssh svc-master "cd $S && mkdir -p backups && chmod 700 backups && scripts/backup.sh backups"
 ```
 
-Done when it prints the path of a new `.db`. With no toolshed container running (the first start on a new server), skip this step and step 3's rollback tag: the backup was taken on the old server.
+Done when it prints the path of a new `.db`. With no toolshed container running (the first start on a server), skip this step: nothing runs to back up.
 
 ## 6. Restart
 
@@ -84,7 +82,7 @@ curl -s -o /dev/null -w '%{http_code}\n' --resolve "${ADM#https://}:443:$LAN" "$
 ssh svc-master "cd $S && docker compose exec ts tailscale serve status; ss -tln | grep -c ':4400 '"
 ```
 
-Done when the three codes are `200`, `401` and `200`, Serve says `(tailnet only)`, and the count is `0`. Then record the revision:
+Done when the three codes are `200`, `401` and `200`, Serve says `(tailnet only)`, and the count is `0`. The dashboard code comes through the NAS's Traefik; a `404` there means its route is missing (setup step 4 in `docs/deployment.md`). Then record the revision:
 
 ```sh
 ssh svc-master "echo $T > $S/REVISION"
@@ -98,9 +96,9 @@ The deploy is finished only after the owner confirms one of their agents ran a t
 ssh svc-master "cd $S && docker image tag toolshed:previous toolshed && docker compose up -d --no-build --wait"
 ```
 
-Then run step 7 again, without recording the revision. With no `toolshed:previous` (a first start), there is nothing to roll back to: report it, and the migration guide's way back applies.
+Then run step 7 again, without recording the revision. With no `toolshed:previous` (a first start), there is nothing to roll back to: report it.
 
-If `git diff --quiet <old REVISION> "$T" -- drizzle` exits 1, the new version may have migrated the database, and the old one can fail against it. Restoring step 5's backup discards everything written since then, so it needs the owner's written approval; the commands are in `deploy/README.md`.
+If `git diff --quiet <old REVISION> "$T" -- drizzle` exits 1, the new version may have migrated the database, and the old one can fail against it. Restoring step 5's backup discards everything written since then, so it needs the owner's written approval; the commands are in `docs/deployment.md`.
 
 ## Report
 

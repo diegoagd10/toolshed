@@ -10,8 +10,6 @@ Work is done only when `npm run check` exits 0. It runs format, lint, types, bui
 
 The conventions are in `README.md` and the phases are in `PLAN.md`.
 
-Read `deploy/README.md` before you deploy toolshed, change `compose.yml`, `Dockerfile` or `tailscale/`, or change or move the production server (svc-master).
-
 ## Pull requests
 
 Every change goes to `main` through a pull request. After a change, commit it on a branch, push it and open the pull request without asking the owner first.
